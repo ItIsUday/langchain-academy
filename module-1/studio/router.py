@@ -1,20 +1,20 @@
-from langchain_openai import ChatOpenAI
+from langchain_ollama import ChatOllama
 from langgraph.graph import MessagesState
 from langgraph.graph import StateGraph, START, END
 from langgraph.prebuilt import ToolNode, tools_condition
 
 # Tool
-def multiply(a: int, b: int) -> int:
+def multiply(a: float, b: float) -> float:
     """Multiplies a and b.
 
     Args:
-        a: first int
-        b: second int
+        a: first float
+        b: second float
     """
     return a * b
 
 # LLM with bound tool
-llm = ChatOpenAI(model="gpt-4o")
+llm = ChatOllama(model="llama3.1:latest")
 llm_with_tools = llm.bind_tools([multiply])
 
 # Node

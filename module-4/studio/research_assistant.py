@@ -4,16 +4,16 @@ from typing import Annotated, List
 from typing_extensions import TypedDict
 
 from langchain_community.document_loaders import WikipediaLoader
-from langchain_community.tools.tavily_search import TavilySearchResults
+from langchain_tavily import TavilySearch
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, get_buffer_string
-from langchain_openai import ChatOpenAI
+from langchain_ollama import ChatOllama
 
 from langgraph.constants import Send
 from langgraph.graph import END, MessagesState, START, StateGraph
 
 ### LLM
 
-llm = ChatOpenAI(model="gpt-4o", temperature=0) 
+llm = ChatOllama(model="llama3.1:latest", temperature=0) 
 
 ### Schema 
 
@@ -53,7 +53,7 @@ class InterviewState(MessagesState):
     sections: list # Final key we duplicate in outer state for Send() API
 
 class SearchQuery(BaseModel):
-    search_query: str = Field(None, description="Search query for retrieval.")
+    search_query: str = Field(..., description="Search query for retrieval.")
 
 class ResearchGraphState(TypedDict):
     topic: str # Research topic
@@ -159,24 +159,35 @@ def search_web(state: InterviewState):
     """ Retrieve docs from web search """
 
     # Search
-    tavily_search = TavilySearchResults(max_results=3)
+    tavily_search = TavilySearch(max_results=3)
 
     # Search query
     structured_llm = llm.with_structured_output(SearchQuery)
-    search_query = structured_llm.invoke([search_instructions]+state['messages'])
+    try:
+        search_query = structured_llm.invoke([search_instructions]+state['messages'])
+        
+        # Validate that we have a proper search query
+        if not search_query.search_query or search_query.search_query.strip() == "":
+            # Return empty context if no valid search query is generated
+            return {"context": ["No search query could be generated from the conversation."]}
+        
+        # Search
+        search_docs = tavily_search.invoke(search_query.search_query)
+
+         # Format
+        formatted_search_docs = "\n\n---\n\n".join(
+            [
+                f'<Document href="{doc["url"]}"/>\n{doc["content"]}\n</Document>'
+                for doc in search_docs["results"]
+            ]
+        )
+
+        return {"context": [formatted_search_docs]} 
     
-    # Search
-    search_docs = tavily_search.invoke(search_query.search_query)
-
-     # Format
-    formatted_search_docs = "\n\n---\n\n".join(
-        [
-            f'<Document href="{doc["url"]}"/>\n{doc["content"]}\n</Document>'
-            for doc in search_docs
-        ]
-    )
-
-    return {"context": [formatted_search_docs]} 
+    except Exception as e:
+        # Handle any errors in search query generation or web search
+        print(f"Error in search_web: {e}")
+        return {"context": [f"Search failed: {str(e)}"]}
 
 def search_wikipedia(state: InterviewState):
     
@@ -184,21 +195,32 @@ def search_wikipedia(state: InterviewState):
 
     # Search query
     structured_llm = llm.with_structured_output(SearchQuery)
-    search_query = structured_llm.invoke([search_instructions]+state['messages'])
+    try:
+        search_query = structured_llm.invoke([search_instructions]+state['messages'])
+        
+        # Validate that we have a proper search query
+        if not search_query.search_query or search_query.search_query.strip() == "":
+            # Return empty context if no valid search query is generated
+            return {"context": ["No search query could be generated from the conversation."]}
+        
+        # Search
+        search_docs = WikipediaLoader(query=search_query.search_query, 
+                                      load_max_docs=2).load()
+
+         # Format
+        formatted_search_docs = "\n\n---\n\n".join(
+            [
+                f'<Document source="{doc.metadata["source"]}" page="{doc.metadata.get("page", "")}"/>\n{doc.page_content}\n</Document>'
+                for doc in search_docs
+            ]
+        )
+
+        return {"context": [formatted_search_docs]} 
     
-    # Search
-    search_docs = WikipediaLoader(query=search_query.search_query, 
-                                  load_max_docs=2).load()
-
-     # Format
-    formatted_search_docs = "\n\n---\n\n".join(
-        [
-            f'<Document source="{doc.metadata["source"]}" page="{doc.metadata.get("page", "")}"/>\n{doc.page_content}\n</Document>'
-            for doc in search_docs
-        ]
-    )
-
-    return {"context": [formatted_search_docs]} 
+    except Exception as e:
+        # Handle any errors in search query generation or Wikipedia search
+        print(f"Error in search_wikipedia: {e}")
+        return {"context": [f"Wikipedia search failed: {str(e)}"]}
 
 # Generate expert answer
 answer_instructions = """You are an expert being interviewed by an analyst.
